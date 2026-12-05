@@ -51,7 +51,7 @@ description: >-
 ### 阶段 3：方案收敛与契约冻结
 
 1. 切换阶段 `dev_flow_control({ action: "set_stage", stage: "plan" })`，启动只读 Codex 架构师（上限 3 轮）：
-   - 长背景写入 `<tmp>/design-packet.md`；**给 Codex 的 `--spec-file` / `--body-file` 必须 <500 字节**，只写指令与 `<tmp>` 绝对路径，避免 TUI 粘贴折叠卡死。
+   - 长背景写入 `<tmp>/design-packet.md`；**给 Codex 的 `--spec-file` / `--body-file` 必须 <500 字节**，只写指令与 `<tmp>` 绝对路径；启动后按「硬红线」执行一次 Codex 未自动回车兜底核查。
    - 冻结 4 项：架构方案、共享接口契约（签名/错误/数据格式）、互斥写集与波次、必跑验收命令。
 2. 启用 OpenSpec 则建 change 并通过 `openspec validate <name>`；否则写入 `<tmp>/plan.md` 与 `<tmp>/tasks.md`。
 3. **门禁**：接口契约冻结且同波写集完全互斥；向用户同步简明方案后进入阶段 4（仅重大架构权衡时暂停确认）。
@@ -73,7 +73,7 @@ description: >-
 ### 阶段 5：冷启动独立评审、返工闭环与清理门禁
 
 1. **冷启动评审（严禁复用架构师 dispatch）**：
-   - 切换 `stage: "review"`，生成 `<tmp>/review-packet.md`（冻结契约 + `git diff "$BASE_SHA"..HEAD` + 变更文件全文 + 主干测试输出），用 **<500 字节指针 spec** 启动全新 Codex 只读评审，要求按 `VERDICT: PASS | CHANGES_REQUESTED` 与 `[CRITICAL|MAJOR|MINOR] file:line` 回报。
+   - 切换 `stage: "review"`，生成 `<tmp>/review-packet.md`（冻结契约 + `git diff "$BASE_SHA"..HEAD` + 变更文件全文 + 主干测试输出），用 **<500 字节指针 spec** 启动全新 Codex 只读评审（启动后按「硬红线」做一次未自动回车兜底核查），要求按 `VERDICT: PASS | CHANGES_REQUESTED` 与 `[CRITICAL|MAJOR|MINOR] file:line` 回报。
 2. **返工熔断（上限 2 轮）**：
    - `CHANGES_REQUESTED` 时按写集派发 DS 修复 → `merge_worker` → 全量测试 → 重建 packet 复审；2 轮仍未 `PASS` 立即熔断交用户裁决。
 3. **统一清理与零残留核验**：
@@ -91,7 +91,7 @@ description: >-
 
 ## 硬红线
 
-- **Codex 短 spec 指针**：`--spec-file` / `--body-file` 严格 <500 字节，长上下文一律放 `<tmp>/*.md`。
+- **Codex 短 spec 指针与启动自动补回车兜底**：`--spec-file` / `--body-file` 严格 <500 字节，长上下文一律放 `<tmp>/*.md`。Windows 下启动 Codex（`orca orchestration worker-start --agent codex ...`）返回 `terminal=<term_id>` 后，等待 ~3 秒执行一次只读核查：`orca terminal read --environment local --terminal <term_id> --screen --json`；若 `result.terminal.draft` 非空（如停在 `[Pasted Content ...]` 未提交），立刻补发一次回车 `orca terminal send --environment local --terminal <term_id> --enter` 并确认已开始执行后再结束 turn。
 - **代码硬护栏不可绕过**：实施 worker 的派发、打断、续作、合入与清理一律经 `dev_flow_control`，严禁绕过 `contract_rev` 或写集校验直接合分支。
 - **零残留**：过程文件仅存 `<tmp>`，交付前必须完成外部硬核验。
 - **事件驱动**：派发后结束 turn 等待唤醒，不由主控在对话里轮询刷屏（实时状态由扩展后台单飞异步更新到内嵌面板）。
