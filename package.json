@@ -13,7 +13,7 @@
     "url": "https://github.com/Zenty-Me/dev-workflow/issues"
   },
   "keywords": ["pi-package", "pi-extension", "orca", "workflow"],
-  "files": ["extensions", "skills", "prompts"],
+  "files": ["extensions", "skills", "prompts", "docs", "README.md", "LICENSE"],
   "pi": {
     "extensions": ["./extensions/orca-dev-workflow/index.ts"],
     "skills": ["./skills/orca-dev-workflow"],
@@ -35,6 +35,7 @@
   "scripts": {
     "test:unit": "node --experimental-strip-types --test tests/control-plane.test.ts",
     "test:ui": "node tests/ui-and-extension.mjs",
+    "preview": "node tests/preview.mjs",
     "test": "npm run test:unit && npm run test:ui"
   }
 }
