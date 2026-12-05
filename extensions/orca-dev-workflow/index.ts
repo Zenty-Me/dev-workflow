@@ -329,18 +329,33 @@ export default function orcaDevWorkflowExtension(pi: ExtensionAPI) {
 		ctx: ExtensionContext,
 		run: RunState,
 		workerId: string,
-		title: string,
 		wipPolicy: WipPolicy,
+		opts: { reason?: string; isResume?: boolean } = {},
 	): Promise<boolean> {
 		if (!config.confirmBeforeInterrupt || !ctx.hasUI) return true;
 		const plan = planPartialInterrupt(run, [workerId]);
-		const affectedList = plan.affected.map((w) => `${w.id} (${w.branch}, rev:${w.contractRev})`).join(", ");
-		const unaffectedList =
-			plan.unaffected.length > 0 ? plan.unaffected.map((w) => w.id).join(", ") : "无其他运行中 worker";
-		return ctx.ui.confirm(
-			title,
-			`受影响（将被打断并按 ${wipPolicy} 保存 WIP）：${affectedList}\n不受影响（继续运行）：${unaffectedList}`,
-		);
+		const targetName = run.workers[workerId]?.name || workerId;
+		const affectedNames =
+			plan.affected.length > 0 ? plan.affected.map((w) => w.name || w.id).join("、") : targetName;
+		const unaffectedNames =
+			plan.unaffected.length > 0 ? plan.unaffected.map((w) => w.name || w.id).join("、") : "无";
+		const saveHint =
+			wipPolicy === "unstaged"
+				? "已写到一半的代码会保留在工作区，不会丢失"
+				: "已写到一半的代码会自动保存，不会丢失";
+		const title = opts.isResume
+			? `确认暂停并重启子任务 ${targetName}？`
+			: `确认暂停子任务 ${targetName}？`;
+		const lines = [
+			opts.reason?.trim() ? `原因：${opts.reason.trim()}` : null,
+			`将被暂停：${affectedNames}（${saveHint}）`,
+			`继续运行：${unaffectedNames}`,
+			"",
+			opts.isResume
+				? "确认 = 暂停后按新要求重启；取消 = 保持现状继续运行"
+				: "确认 = 立即暂停该任务；取消 = 保持现状继续运行",
+		].filter((line): line is string => line !== null);
+		return ctx.ui.confirm(title, lines.join("\n"));
 	}
 
 	async function openPanel(ctx: ExtensionContext): Promise<void> {
@@ -396,13 +411,7 @@ export default function orcaDevWorkflowExtension(pi: ExtensionAPI) {
 			if (action.type === "interrupt" && activeRun) {
 				const target = activeRun.workers[action.workerId];
 				if (!target) continue;
-				const ok = await confirmWorkerInterrupt(
-					ctx,
-					activeRun,
-					target.id,
-					"Confirm partial interrupt (one_for_one)",
-					config.wipPolicy,
-				);
+				const ok = await confirmWorkerInterrupt(ctx, activeRun, target.id, config.wipPolicy);
 				if (!ok) continue;
 				const reason = (await ctx.ui.input("Interrupt reason", "requirement change / pause")) || "user interrupt";
 				const res = await interruptWorker(activeRun, target.id, { reason, wipPolicy: config.wipPolicy });
@@ -421,13 +430,10 @@ export default function orcaDevWorkflowExtension(pi: ExtensionAPI) {
 				const newReq = await ctx.ui.input("Updated requirement for resume", "Describe delta requirement");
 				if (!newReq) continue;
 				if (["starting", "running", "stalled"].includes(target.status)) {
-					const ok = await confirmWorkerInterrupt(
-						ctx,
-						activeRun,
-						target.id,
-						`Confirm interrupt & resume (next contract_rev=${activeRun.contractRev + 1})`,
-						config.wipPolicy,
-					);
+					const ok = await confirmWorkerInterrupt(ctx, activeRun, target.id, config.wipPolicy, {
+						reason: newReq,
+						isResume: true,
+					});
 					if (!ok) continue;
 					await interruptWorker(activeRun, target.id, { reason: `resume: ${newReq}`, wipPolicy: config.wipPolicy });
 				}
@@ -447,8 +453,8 @@ export default function orcaDevWorkflowExtension(pi: ExtensionAPI) {
 
 			if (action.type === "cancel_run" && activeRun) {
 				const ok = await ctx.ui.confirm(
-					"Cancel entire workflow run?",
-					`Stop all active workers, release dispatches, remove child worktrees & temp branches for ${activeRun.runId}?`,
+					"确认取消当前工作流？",
+					"将停止所有运行中的子任务，并清理临时工作区和临时分支（已合入主分支的代码不受影响）。",
 				);
 				if (!ok) continue;
 				const summary = await cleanupRun(activeRun, { reason: "cancel" });
@@ -768,13 +774,9 @@ export default function orcaDevWorkflowExtension(pi: ExtensionAPI) {
 				if (params.action === "interrupt_worker") {
 					if (!params.workerId) throw new Error("interrupt_worker requires workerId");
 					const effectiveWip = (params.wipPolicy as WipPolicy | undefined) ?? config.wipPolicy;
-					const ok = await confirmWorkerInterrupt(
-						ctx,
-						run,
-						params.workerId,
-						"Confirm partial interrupt (one_for_one)",
-						effectiveWip,
-					);
+					const ok = await confirmWorkerInterrupt(ctx, run, params.workerId, effectiveWip, {
+						reason: params.reason,
+					});
 					if (!ok) {
 						return {
 							content: [{ type: "text", text: `Interrupt cancelled by user for worker '${params.workerId}'.` }],
@@ -962,13 +964,7 @@ export default function orcaDevWorkflowExtension(pi: ExtensionAPI) {
 				ctx.ui.notify(`Usage: /dev-flow-interrupt <workerId> [reason]. Available: ${Object.keys(activeRun.workers).join(", ")}`, "warning");
 				return;
 			}
-			const ok = await confirmWorkerInterrupt(
-				ctx,
-				activeRun,
-				workerId,
-				"Confirm partial interrupt (one_for_one)",
-				config.wipPolicy,
-			);
+			const ok = await confirmWorkerInterrupt(ctx, activeRun, workerId, config.wipPolicy, { reason });
 			if (!ok) return;
 			const res = await interruptWorker(activeRun, workerId, { reason, wipPolicy: config.wipPolicy });
 			notifyWidgetDirty();
@@ -986,7 +982,10 @@ export default function orcaDevWorkflowExtension(pi: ExtensionAPI) {
 				ctx.ui.notify("No active run to cancel.", "info");
 				return;
 			}
-			const ok = await ctx.ui.confirm("Cancel active run?", `Stop workers and clean up ${activeRun.runId}?`);
+			const ok = await ctx.ui.confirm(
+				"确认取消当前工作流？",
+				"将停止所有运行中的子任务，并清理临时工作区和临时分支（已合入主分支的代码不受影响）。",
+			);
 			if (!ok) return;
 			const summary = await cleanupRun(activeRun, { reason: "cancel" });
 			stopPolling();
