@@ -236,7 +236,8 @@ console.log("PASS: UI widget (Full/Quick/Direct + Braille spinner) + 3-tab overl
 	const handlers = new Map();
 	const commands = new Map();
 	const tools = new Map();
-	const uiCalls = { setFooter: 0, setWidget: [] };
+	const uiCalls = { setFooter: 0, setWidget: [], notifications: [] };
+	const sentMessages = [];
 
 	const fakePi = {
 		on(event, fn) {
@@ -246,6 +247,7 @@ console.log("PASS: UI widget (Full/Quick/Direct + Braille spinner) + 3-tab overl
 		registerCommand(name, def) { commands.set(name, def); },
 		registerTool(def) { tools.set(def.name, def); },
 		registerShortcut() {},
+		sendMessage(msg, opts) { sentMessages.push({ msg, opts }); },
 		exec: async () => ({ stdout: "", stderr: "", code: 0, killed: false }),
 	};
 
@@ -259,7 +261,7 @@ console.log("PASS: UI widget (Full/Quick/Direct + Braille spinner) + 3-tab overl
 			ui: {
 				setFooter() { uiCalls.setFooter += 1; },
 				setWidget(key, val, opts) { uiCalls.setWidget.push({ key, val, opts }); },
-				notify() {},
+				notify(text, level) { uiCalls.notifications.push({ text, level }); },
 				custom: async () => ({ type: "close" }),
 				confirm: async () => true,
 				input: async () => "",
@@ -283,6 +285,20 @@ console.log("PASS: UI widget (Full/Quick/Direct + Braille spinner) + 3-tab overl
 			await fn(idleEv, fakeCtx);
 		}
 		assert.equal("orca_workflow" in idleEv.systemPromptOptions.sections, false, "Idle coordinator must clear stale orca_workflow section");
+
+		// /dev-flow-mode injects a non-triggering custom message into conversation history on change (deduped on repeat)
+		const modeCmd = commands.get("dev-flow-mode");
+		await modeCmd.handler("direct", fakeCtx);
+		assert.equal(sentMessages.length, 1, "/dev-flow-mode switch must send a custom message to the LLM timeline");
+		assert.equal(sentMessages[0].msg.customType, "orca-dev-workflow-mode");
+		assert.equal(sentMessages[0].msg.display, false);
+		assert.equal(sentMessages[0].opts.triggerTurn, false);
+		assert.match(sentMessages[0].msg.content, /DIRECT/);
+		await modeCmd.handler("direct", fakeCtx);
+		assert.equal(sentMessages.length, 1, "Repeated /dev-flow-mode with same target must not duplicate messages");
+		await modeCmd.handler("full", fakeCtx);
+		assert.equal(sentMessages.length, 2, "Switching back to full must send updated mode message");
+		assert.match(sentMessages[1].msg.content, /DIRECT -> FULL/);
 
 		for (const fn of handlers.get("session_shutdown") ?? []) {
 			await fn({}, fakeCtx);

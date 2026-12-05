@@ -210,9 +210,9 @@ export async function createWorkflowRun(params: {
 	return state;
 }
 
-export function setRunMode(state: RunState, nextMode: WorkflowMode, reason?: string, baseTmpDir?: string): void {
+export function setRunMode(state: RunState, nextMode: WorkflowMode, reason?: string, baseTmpDir?: string): boolean {
 	const prevMode: WorkflowMode = state.mode ?? "full";
-	if (prevMode === nextMode) return;
+	if (prevMode === nextMode) return false;
 	if (prevMode === "full" || prevMode === "quick") {
 		state.previousNonDirectMode = prevMode;
 	}
@@ -225,6 +225,7 @@ export function setRunMode(state: RunState, nextMode: WorkflowMode, reason?: str
 		detail: `Mode ${prevMode} -> ${nextMode}${reason ? ` (${reason})` : ""}`,
 	});
 	persistRunState(state, baseTmpDir, ev);
+	return true;
 }
 
 export function setRunStage(state: RunState, stage: RunStage, baseTmpDir?: string): void {

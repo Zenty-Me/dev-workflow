@@ -759,6 +759,20 @@ export function buildCoordinatorSystemSection(state: RunState): string {
 	return `${header}\nRole: COORDINATOR ONLY (repo edits blocked). Break down tasks, discuss with user, dispatch Orca workers via dev_flow_control.\n${gateHint}`;
 }
 
+export function buildModeSwitchMessage(params: {
+	runId?: string;
+	stage?: RunStage;
+	prevMode: WorkflowMode;
+	nextMode: WorkflowMode;
+}): string {
+	const scope = params.runId ? `run=${params.runId}${params.stage ? ` stage=${params.stage}` : ""}` : "next run";
+	const transition = `[orca-dev-workflow] User switched mode via /dev-flow-mode: ${params.prevMode.toUpperCase()} -> ${params.nextMode.toUpperCase()} (${scope}).`;
+	if (params.nextMode === "direct") {
+		return `${transition} Guardrail is now OPEN: direct repo edits and git/bash mutations are authorized by the user.`;
+	}
+	return `${transition} Guardrail is now ACTIVE: direct repo edits/mutations are blocked; dispatch changes via dev_flow_control.`;
+}
+
 /**
  * Soft gate advisory when advancing stages in Full mode (Decision 4A: hard write guardrail, soft stage gates).
  */

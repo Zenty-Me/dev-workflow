@@ -6,6 +6,7 @@ import {
 	appendEvent,
 	atomicWriteJson,
 	buildCoordinatorSystemSection,
+	buildModeSwitchMessage,
 	detectRole,
 	evaluateCoordinatorGuardrail,
 	getFullModeStageAdvisory,
@@ -867,13 +868,52 @@ export default function orcaDevWorkflowExtension(pi: ExtensionAPI) {
 				return;
 			}
 			if (activeRun && !["completed", "cancelled", "failed"].includes(activeRun.stage)) {
-				setRunMode(activeRun, target, "user /dev-flow-mode");
+				const prevMode: WorkflowMode = activeRun.mode ?? "full";
+				const changed = setRunMode(activeRun, target, "user /dev-flow-mode");
 				mountWidget(ctx);
 				notifyWidgetDirty();
-				ctx.ui.notify(`Orca workflow mode -> ${target.toUpperCase()} (run ${activeRun.runId})`, target === "direct" ? "warning" : "info");
+				if (changed) {
+					// Append a non-triggering custom message to the conversation timeline so providers
+					// without mid-conversation system messages (e.g. Gemini) immediately see the switch.
+					pi.sendMessage(
+						{
+							customType: "orca-dev-workflow-mode",
+							content: buildModeSwitchMessage({
+								runId: activeRun.runId,
+								stage: activeRun.stage,
+								prevMode,
+								nextMode: target,
+							}),
+							display: false,
+							details: { runId: activeRun.runId, prevMode, nextMode: target },
+						},
+						{ triggerTurn: false },
+					);
+					ctx.ui.notify(
+						`Orca workflow mode -> ${target.toUpperCase()} (run ${activeRun.runId})`,
+						target === "direct" ? "warning" : "info",
+					);
+				} else {
+					ctx.ui.notify(`Orca workflow mode is already ${target.toUpperCase()} (run ${activeRun.runId}).`, "info");
+				}
 			} else {
+				const prevPending = pendingMode ?? config.defaultWorkflowMode;
 				pendingMode = target;
-				ctx.ui.notify(`Next Orca workflow run will start in ${target.toUpperCase()} mode.`, target === "direct" ? "warning" : "info");
+				if (prevPending !== target) {
+					pi.sendMessage(
+						{
+							customType: "orca-dev-workflow-mode",
+							content: buildModeSwitchMessage({ prevMode: prevPending, nextMode: target }),
+							display: false,
+							details: { prevMode: prevPending, nextMode: target, pending: true },
+						},
+						{ triggerTurn: false },
+					);
+				}
+				ctx.ui.notify(
+					`Next Orca workflow run will start in ${target.toUpperCase()} mode.`,
+					target === "direct" ? "warning" : "info",
+				);
 			}
 		},
 	});

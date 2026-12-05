@@ -6,6 +6,7 @@ import test from "node:test";
 import {
 	assertMergeAllowed,
 	buildCoordinatorSystemSection,
+	buildModeSwitchMessage,
 	buildResumeHandoffPacket,
 	bumpContractRev,
 	checkWriteScope,
@@ -395,12 +396,20 @@ test("launchWave rejects overlapping writeScopes up front and launches disjoint 
 		assert.equal(okRes.failed.length, 0);
 		assert.ok(maxInFlight >= 2, `Expected concurrent execution, got maxInFlight=${maxInFlight}`);
 
-		// Mode switch persistence + Full-mode soft stage advisory
-		setRunMode(state, "quick", "unit test", tmpRoot);
+		// Mode switch persistence + return value + Full-mode soft stage advisory
+		assert.equal(setRunMode(state, "quick", "unit test", tmpRoot), true);
+		assert.equal(setRunMode(state, "quick", "duplicate", tmpRoot), false);
 		assert.equal(state.mode, "quick");
 		assert.equal(getFullModeStageAdvisory(state, "implement"), null);
-		setRunMode(state, "full", "back to full", tmpRoot);
+		assert.equal(setRunMode(state, "full", "back to full", tmpRoot), true);
 		assert.ok(getFullModeStageAdvisory(state, "implement")?.includes("Advisory (Full mode)"));
+
+		const directMsg = buildModeSwitchMessage({ runId: state.runId, stage: "plan", prevMode: "full", nextMode: "direct" });
+		assert.match(directMsg, /FULL -> DIRECT/);
+		assert.match(directMsg, /Guardrail is now OPEN/);
+		const fullMsg = buildModeSwitchMessage({ runId: state.runId, stage: "plan", prevMode: "direct", nextMode: "full" });
+		assert.match(fullMsg, /DIRECT -> FULL/);
+		assert.match(fullMsg, /Guardrail is now ACTIVE/);
 	} finally {
 		fs.rmSync(tmpRoot, { recursive: true, force: true });
 	}
