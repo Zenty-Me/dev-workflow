@@ -1,0 +1,18 @@
+node_modules/
+*.tgz
+*.zip
+
+# Pi project-local settings and MCP overrides
+.pi/
+
+# Build and test output
+dist/
+coverage/
+*.log
+
+# Local environment and OS files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

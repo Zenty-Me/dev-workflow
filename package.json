@@ -1,0 +1,40 @@
+{
+  "name": "dev-workflow",
+  "version": "0.1.0",
+  "description": "Orca multi-model parallel development workflow control-plane extension, skill, and /dev-flow prompt for Pi",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Zenty-Me/dev-workflow.git"
+  },
+  "homepage": "https://github.com/Zenty-Me/dev-workflow#readme",
+  "bugs": {
+    "url": "https://github.com/Zenty-Me/dev-workflow/issues"
+  },
+  "keywords": ["pi-package", "pi-extension", "orca", "workflow"],
+  "files": ["extensions", "skills", "prompts"],
+  "pi": {
+    "extensions": ["./extensions/orca-dev-workflow/index.ts"],
+    "skills": ["./skills/orca-dev-workflow"],
+    "prompts": ["./prompts/dev-flow.md"]
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": { "optional": true },
+    "@earendil-works/pi-tui": { "optional": true },
+    "typebox": { "optional": true }
+  },
+  "scripts": {
+    "test:unit": "node --experimental-strip-types --test tests/control-plane.test.ts",
+    "test:ui": "node tests/ui-and-extension.mjs",
+    "test": "npm run test:unit && npm run test:ui"
+  }
+}
