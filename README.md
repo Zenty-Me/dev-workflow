@@ -1,192 +1,105 @@
-# Dev Workflow · Orca 多模型并行开发工作流
+# dev-mode (Pi 工程工作流插件)
 
-面向 [Pi](https://pi.dev) 与 [Orca](https://github.com/orca-cli) 的多模型并行开发控制面插件。将 **Gemini 主控调度、DeepSeek 并行只读调研、Codex 只读架构收敛与冷启动独立终审、多 worktree 并行实施** 封装为一个带代码层硬护栏的 Pi Package（Extension + Skill + `/dev-flow` Prompt）。
+将 [pstack](https://github.com/cursor/plugins/tree/main/pstack) 裁剪并适配为面向 [Pi](https://pi.dev) 的个人工程工作流插件，原生支持 Pi `subagent`（并行 + worktree 隔离）、本机外部 Codex CLI（`codex-exec` / `codex-exec-writer`），并内置 `init-agents` 技能用于规范生成项目 `AGENTS.md`。
 
-[系统架构](#系统架构) · [界面预览](#界面预览) · [核心机制](#核心机制) · [安装与使用](#安装与使用) · [命令与工具参考](#命令与工具参考) · [开发验证](#开发验证)
-
-> 环境要求：Pi **1.x**、Node.js **22.19.0+**、Git 与已登录/可用的 `orca` CLI。
-
----
-
-## 系统架构
-
-### 1. 多模型编排与控制面硬护栏
-
-```mermaid
-flowchart TB
-    User["用户 /dev-flow [quick|direct] &lt;需求&gt;"] --> Coord["主控会话 (Pi · Gemini)<br/>需求冻结 · 契约决策 · 调度合入"]
-
-    subgraph ControlPlane["dev-workflow 控制面扩展 (extensions/orca-dev-workflow)"]
-        Guard["tool_call 写仓库硬护栏<br/>Full / Quick 拦截主控直改仓库"]
-        Tool["dev_flow_control 工具<br/>create_run · launch_wave · interrupt · resume · merge · cleanup"]
-        Fence["代际栅栏 (contract_rev)<br/>+ Git 写集白名单校验"]
-        UI["终端实时状态栏 + /dev-flow-panel<br/>(Workers / Spans / Events)"]
-    end
-
-    Coord <--> Guard
-    Coord --> Tool
-    Tool --> Fence
-    Tool --> UI
-
-    Coord -. "Pi subagent (只读并行)" .-> Scout["调研员 (DeepSeek high)<br/>scout / researcher"]
-    Coord -. "Orca worker (&lt;500B 指针 spec)" .-> Arch["只读架构师 (Codex)<br/>冻结接口契约与互斥写集"]
-
-    Tool -- "launch_wave (并发 ≤ 4, 独占子 worktree)" --> W1["Worker A (DS high)<br/>writeScope: 模块 A"]
-    Tool -- "launch_wave (自动隔离为静默 worker)" --> W2["Worker B (DS high)<br/>writeScope: 模块 B"]
-    Tool -- "one_for_one 局部打断 + WIP 检查点" --> W3["Worker C (DS high)<br/>wip_sha 原地/fork 续作"]
-
-    W1 -->|"merge_worker (git merge --squash)"| MainRepo["主工作区 (线性提交 + 全量测试)"]
-    W2 -->|"merge_worker (硬校验 rev + writeScope)"| MainRepo
-    W3 -->|"merge_worker"| MainRepo
-
-    MainRepo -. "全新 Orca worker (冷启动)" .-> Review["独立评审员 (Codex)<br/>VERDICT: PASS / CHANGES_REQUESTED"]
-```
-
-### 2. 五阶段流水线与局部打断（`one_for_one`）
-
-```mermaid
-flowchart LR
-    P1["1. Preflight<br/>create_run · BASE_SHA<br/>&lt;tmp&gt; 控制目录"] --> P2["2. 并行调研 &amp; 需求冻结<br/>DS subagent + grilling<br/>HITL 确认范围"]
-    P2 --> P3["3. 方案与契约冻结<br/>Codex 架构师<br/>接口契约 + 互斥写集"]
-    P3 --> P4["4. 波次并行实施<br/>launch_wave (≤4)<br/>独占 worktree"]
-
-    P4 -- "单任务改向 / 偏航" --> Int["interrupt_worker<br/>取消哨兵 → wip_sha<br/>contract_rev++"]
-    Int --> Res["resume_worker<br/>结构化交接包<br/>健康兄弟不受影响"]
-    Res --> P4
-
-    P4 --> Merge["merge_worker<br/>rev 栅栏 + 写集校验<br/>git merge --squash"]
-    Merge --> P5["5. 冷启动评审 &amp; 清理<br/>新 Codex 评审 (2 轮熔断)<br/>cleanup_run 零残留核验"]
-```
-
----
-
-## 界面预览
-
-以下预览由扩展内置的 `createWidgetComponent` 与 `WorkflowPanelComponent` 实际 `render()` 输出结合 Pi 深色主题生成，使用示例运行态数据。
-
-<table>
-  <tr>
-    <td>
-      <strong>顶部实时状态栏（Widget）</strong><br/>
-      <img src="docs/screenshots/widget.svg" alt="Dev Workflow 顶部实时状态栏" />
-    </td>
-    <td>
-      <strong>交互式面板 · Workers 标签页</strong><br/>
-      <img src="docs/screenshots/panel-workers.svg" alt="Dev Workflow 交互式面板 Workers" />
-    </td>
-  </tr>
-  <tr>
-    <td>
-      <strong>交互式面板 · Trace / Spans 标签页</strong><br/>
-      <img src="docs/screenshots/panel-spans.svg" alt="Dev Workflow 交互式面板 Trace/Spans" />
-    </td>
-    <td>
-      <strong>交互式面板 · Event History 标签页</strong><br/>
-      <img src="docs/screenshots/panel-events.svg" alt="Dev Workflow 交互式面板 Event History" />
-    </td>
-  </tr>
-</table>
-
-运行 `npm run preview` 可在本地重新生成上述 4 张 SVG。
-
----
-
-## 核心机制
-
-### 三种显式运行模式
-
-| 模式 | 适用场景 | 主控写仓库护栏 | 评审门禁 | 启动 / 切换 |
-| --- | --- | --- | --- | --- |
-| **Full（默认）** | 中大型需求、跨模块改造、需要架构与独立终审 | **硬拦截** `edit` / `write` / 改仓 `bash` | 完整 5 阶段（含 Codex 架构 + 冷启动终审） | `/dev-flow <需求>` 或 `/dev-flow-mode full` |
-| **Quick** | 需求明确、写集清晰，跳过架构/终审直接并行派活 | **硬拦截**主控直接改仓库 | 跳过架构与终审，直接 `launch_wave` → `merge_worker` → `cleanup_run` | `/dev-flow quick <需求>` 或 `/dev-flow-mode quick` |
-| **Direct** | 用户显式授权主控直接小改/热修 | 放行（改仓后在回合结束提醒回切） | 无 | `/dev-flow direct <需求>` 或 `/dev-flow-mode direct` |
-
-### 关键工程护栏
-
-- **代码层硬拦截（`tool_call`）**：在 Full / Quick 模式下，扩展直接拦截主控对目标仓库的 `edit` / `write` 及写仓库型 `bash` 命令，但放行只读检查、测试命令与 `<tmp>` 临时设计/评审文档写入。
-- **双角色自动隔离**：同一扩展同时加载在主控和 Worker 会话中；Worker 启动时自动按 `terminalHandle` / `worktreePath` 识别自身角色，禁用控制面工具与状态栏，仅保留轻量心跳上报和取消哨兵检测。
-- **`one_for_one` 局部打断与 WIP 续作**：支持在不触碰健康并行兄弟的前提下单独打断指定 Worker——自动写入协同取消哨兵、停止终端、清理 `.git/*.lock`、按策略提交 `wip_sha` 检查点并递增 `contract_rev`，随后携带 `wip_sha`、`git diff --stat` 与保留/撤销指引无缝续作。
-- **单调代际栅栏与写集白名单（`merge_worker`）**：合入前在代码层强校验 `contract_rev`（拒绝旧代际晚到产物）、工作区干净度、Git 实际改动文件是否严格落在 `writeScope` 白名单内以及跨 Worker 写集重叠，通过后执行 `git merge --squash` 保持线性提交历史。
-- **零残留清理（`cleanup_run`）**：工作流过程文件全部写入系统临时目录 `<tmp>/orca-dev-workflow`，绝不污染目标仓库；收尾统一清理所有 Worker、终端、子 worktree、临时分支与状态栏。
-
----
-
-## 安装与使用
-
-### 安装
-
-通过 GitHub 直接安装为 Pi 全局插件：
+## 1. 安装与加载
 
 ```bash
-pi install git:github.com/Zenty-Me/dev-workflow
+# 永久安装本地插件
+pi install D:/code/pi-plugins/dev-mode
+
+# 或仅当前会话试用
+pi -e D:/code/pi-plugins/dev-mode
 ```
 
-或仅在单次会话中试用（不写入配置）：
+> 若之前装过旧版 `dev-workflow`（`orca-dev-workflow`），先移除旧路径并删除 `~/.pi/agent/skills/orca-dev-workflow`（如有），再重新安装或在 Pi 中执行 `/reload`。
 
-```bash
-pi -e git:github.com/Zenty-Me/dev-workflow
-```
+## 2. 首次配置（配好模型与 Codex CLI）
 
-安装后在已打开的 Pi 会话中执行 `/reload`，然后输入：
+在 Pi 中执行一次：
 
 ```text
-/dev-flow 实现 OAuth2 token 自动刷新与会话中间件改造
+/skill:setup-pstack
 ```
 
-> 若此前在 `~/.pi/agent/` 下手工放过旧版 `extensions/orca-dev-workflow`、`skills/orca-dev-workflow` 或 `prompts/dev-flow.md`，切换到本插件前请先移除旧散落文件，避免命令与工具重复注册。
+它会检测当前可用模型和代理，引导你生成 `~/.pi/agent/pstack-models.md`。插件会在每轮对话自动读取该文件，**改完即生效，无需重启**。
 
----
+你也可以直接手动创建/编辑 `~/.pi/agent/pstack-models.md`，例如把外部 Codex CLI 配到架构、评审和赛马角色里：
 
-## 命令与工具参考
+```markdown
+# pstack models (Pi)
 
-### 斜杠命令与快捷键
+- feature, refactoring: inherit-parent
+- bug-fix: inherit-parent
+- perf-issue: inherit-parent
+- hillclimb: inherit-parent
+- judgment and prose: inherit-parent
+- arena runners: inherit-parent, codex-exec-writer
+- arena cross-judge pool: codex-exec
+- swarm workers: inherit-parent
+- interrogate reviewers: codex-exec-writer, inherit-parent
+```
 
-| 命令 / 快捷键 | 用途 |
-| --- | --- |
-| `/dev-flow [quick\|direct] <需求>` | 启动工作流（Prompt 入口，自动加载 `orca-dev-workflow` skill） |
-| `/dev-flow-panel` / `Ctrl+Shift+O` | 打开交互式状态面板（`1/2/3` 或 `Tab` 切页，`i` 打断、`u` 续作、`r` 刷新、`p` 切换状态栏位置、`x` 取消运行） |
-| `/dev-flow-mode <full\|quick\|direct>` | 显式切换当前运行模式 |
-| `/dev-flow-status` | 查看当前运行状态摘要 |
-| `/dev-flow-interrupt <workerId> [原因]` | 手动打断单个 Worker（`one_for_one`） |
-| `/dev-flow-cancel` | 取消当前运行并执行统一清理 |
-| `/dev-flow-config [key] [value]` | 配置偏好项（`placement` / `wip` / `confirm` / `worker-mode` / `shortcut`） |
+> **关于外部 Codex CLI**：
+> - `codex-exec`：只读一次性分析（架构、影响面、裁判、只读评审）。
+> - `codex-exec-writer`：可写工作区一次性执行（`interrogate` 实跑复现、`arena` 赛马、`swarm` 并行；搭配 `worktree: true` 隔离）。
+> - 二者均读取你本机 `~/.codex/config.toml`，不支持传 Pi 的 `model` 覆盖参数，也不支持 `resume`/`steer`。
 
-### 控制面工具：`dev_flow_control`
+## 3. 日常怎么用
 
-| Action | 说明 |
-| --- | --- |
-| `create_run` | 初始化 Orca Run、记录 `BASE_SHA`、创建 `<tmp>` 控制目录并激活状态栏 |
-| `set_stage` | 推进工作流阶段（`preflight` / `research` / `plan` / `implement` / `merge` / `review` / `cleanup`） |
-| `launch_wave` | 一次性预检写集冲突并并发启动最多 4 个互斥写集 Worker |
-| `launch_worker` | 启动单个 Worker（支持 `pi` 或 `slim-pi` 模式） |
-| `status` | 同步本地心跳与 Orca 遥测状态，返回所有 Worker 与栅栏版本 |
-| `interrupt_worker` | 局部打断单个 Worker，保存 WIP 检查点并递增 `contract_rev` |
-| `resume_worker` | 生成结构化交接包并原地（或 `fork`）续作已打断的 Worker |
-| `merge_worker` | 硬校验 `contract_rev` 与 `writeScope` 后执行 `git merge --squash`（支持 `dryRun`） |
-| `cleanup_run` | 统一清理活跃/历史 Worker、worktree、临时分支与控制面状态 |
+### 方式一：开启常驻 `dev-mode`（推荐）
 
----
-
-## 开发验证
-
-### 目录结构
+像 Cursor 的 Custom Mode 一样，开启后整个会话都会按工程原则与 17 套剧本（开发、排障、重构、性能、原型、长程迭代等）工作：
 
 ```text
-dev-workflow/
-├── package.json                      # Pi package 清单与 peerDependencies
-├── extensions/orca-dev-workflow/     # 控制面扩展源码（index / core / runtime / ui / types）
-├── skills/orca-dev-workflow/SKILL.md # 工作流编排规范 Skill
-├── prompts/dev-flow.md               # /dev-flow 斜杠入口模板
-├── docs/screenshots/                 # 面板与状态栏真实渲染 SVG 预览
-└── tests/
-    ├── control-plane.test.ts         # 栅栏、写集、打断续作、护栏与波次并发单元测试
-    ├── ui-and-extension.mjs          # 80/100/120 列 UI 渲染与双角色隔离集成测试
-    └── preview.mjs                   # SVG 截屏生成脚本
+/dev-mode 帮我重构支付模块并补齐测试   # 开启模式并立即开始干活
+/dev-mode on                            # 仅开启模式（状态栏显示 dev-mode: ON）
+/dev-mode status                        # 查看当前状态
+/dev-mode off                           # 关闭模式
+/dev-mode                               # 快捷切换开/关
 ```
 
-### 运行测试与重新生成截图
+状态会随当前会话持久化，重启/恢复会话自动保持。
+
+### 方式二：按场景直接调 13 个高频技能
+
+不必开 `dev-mode` 也能随时单独调用（输入 `/skill:<名称>` 或直接自然语言触发）：
+
+| 你想做什么 | 命令 / 技能 |
+| --- | --- |
+| 结合内置通用规则素材与项目现状，讨论并规范生成/更新 `AGENTS.md` | `/skill:init-agents` |
+| 先定接口、类型与模块边界，再写代码 | `/skill:architect` |
+| 让多个模型各自写一版方案，裁判打分并嫁接最优解 | `/skill:arena` |
+| 把大任务切块，用多 worktree 并行跑完再汇总 | `/skill:swarm` |
+| 派多个模型实跑测试来“搞崩”你的改动（实证式对抗评审） | `/skill:interrogate` |
+| 改动前摸清调用链、依赖和潜在影响范围 | `/skill:blast-radius` |
+| 查清楚某段代码现在到底怎么跑的 | `/skill:how` |
+| 查清楚某段代码当初为什么这么写（结合 git 历史） | `/skill:why` |
+| 快速补课：总结最近改动、分支进展或仓库现状 | `/skill:ketchup` |
+| 任务结束后复盘，把踩坑沉淀进规则或项目文档 | `/skill:reflect` |
+| 配置/修改各角色使用的模型与 Codex CLI | `/skill:setup-pstack` |
+| 查看全部可用技能与用法速查 | `/skill:poteto-help` |
+| 手动按 `dev-mode` 流程跑单次任务 | `/skill:dev-mode` |
+
+### 按需加载的内置资源（不占常驻上下文）
+
+以下内容放在 `resources/pstack/` 中，模型只在需要时自动读取，不会塞满每轮 system prompt：
+- **10 个按需技能**：`correct`、`create-verification-skill`、`maintain-verification-skill`、`figure-it-out`、`no-comments`、`recall`、`show-me-your-work`、`tdd`、`teach`、`typescript-best-practices`（想用时直接说“按 `tdd` 写”或“用 `no-comments` 清理一下”即可）。
+- **24 条工程原则**（`principle-*`）、**17 套工作流剧本**（`dev-mode/playbooks/`）与 **2 个代理定义**（`poteto-agent`、`comment-sicko`）。
+- 全局 `~/.agents/skills/` 中已有的写作类技能（`unslop`、`technical-writing`、`sharpen`、`reframe`、`in-your-own-words`）直接复用，本插件不重复注册。
+
+## 4. 目录结构与自测
+
+```text
+extensions/dev-mode/index.ts # /dev-mode 开关与 pstack-models.md 自动注入
+skills/init-agents/          # 规范生成/更新项目 AGENTS.md 的技能及 4 份通用规则素材
+docs/harness/pi.md           # Cursor -> Pi 工具/子代理/Codex CLI 映射表
+resources/pstack/            # 裁剪后的 pstack skills、principles、playbooks、agents
+tests/dev-mode.test.ts       # 清单路径、裁剪范围与扩展行为测试
+```
+
+运行测试：
 
 ```bash
-npm test      # 运行单元测试 + UI/扩展集成测试
-npm run preview  # 重新生成 docs/screenshots/*.svg
+npm test
 ```

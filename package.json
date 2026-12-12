@@ -1,41 +1,49 @@
 {
-  "name": "dev-workflow",
-  "version": "0.1.0",
-  "description": "Orca multi-model parallel development workflow control-plane extension, skill, and /dev-flow prompt for Pi",
+  "name": "dev-mode",
+  "version": "0.2.0",
+  "description": "Personal dev-mode engineering workflow plugin for Pi (persistent /dev-mode toggle, per-role model loader, curated skills, playbooks, and init-agents)",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Zenty-Me/dev-workflow.git"
+    "url": "git+https://github.com/Zenty-Me/dev-mode.git"
   },
-  "homepage": "https://github.com/Zenty-Me/dev-workflow#readme",
+  "homepage": "https://github.com/Zenty-Me/dev-mode#readme",
   "bugs": {
-    "url": "https://github.com/Zenty-Me/dev-workflow/issues"
+    "url": "https://github.com/Zenty-Me/dev-mode/issues"
   },
-  "keywords": ["pi-package", "pi-extension", "orca", "workflow"],
-  "files": ["extensions", "skills", "prompts", "docs", "README.md", "LICENSE"],
+  "keywords": ["pi-package", "pi-extension", "dev-mode", "pstack", "workflow"],
+  "files": ["extensions", "skills", "resources", "docs", "README.md", "LICENSE"],
   "pi": {
-    "extensions": ["./extensions/orca-dev-workflow/index.ts"],
-    "skills": ["./skills/orca-dev-workflow"],
-    "prompts": ["./prompts/dev-flow.md"]
+    "extensions": ["./extensions/dev-mode/index.ts"],
+    "skills": [
+      "./resources/pstack/skills/dev-mode",
+      "./skills/init-agents",
+      "./resources/pstack/skills/setup-pstack",
+      "./resources/pstack/skills/poteto-help",
+      "./resources/pstack/skills/architect",
+      "./resources/pstack/skills/arena",
+      "./resources/pstack/skills/swarm",
+      "./resources/pstack/skills/interrogate",
+      "./resources/pstack/skills/blast-radius",
+      "./resources/pstack/skills/how",
+      "./resources/pstack/skills/why",
+      "./resources/pstack/skills/ketchup",
+      "./resources/pstack/skills/reflect"
+    ]
   },
   "engines": {
     "node": ">=22.19.0"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
-    "@earendil-works/pi-tui": "*",
-    "typebox": "*"
+    "@earendil-works/pi-tui": "*"
   },
   "peerDependenciesMeta": {
     "@earendil-works/pi-coding-agent": { "optional": true },
-    "@earendil-works/pi-tui": { "optional": true },
-    "typebox": { "optional": true }
+    "@earendil-works/pi-tui": { "optional": true }
   },
   "scripts": {
-    "test:unit": "node --experimental-strip-types --test tests/control-plane.test.ts",
-    "test:ui": "node tests/ui-and-extension.mjs",
-    "preview": "node tests/preview.mjs",
-    "test": "npm run test:unit && npm run test:ui"
+    "test": "node --experimental-strip-types --test tests/dev-mode.test.ts"
   }
 }
